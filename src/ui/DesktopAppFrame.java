@@ -58,7 +58,6 @@ import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
-import java.awt.GridLayout;
 import java.awt.Insets;
 import java.awt.LayoutManager;
 import java.awt.Rectangle;
@@ -87,6 +86,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -131,6 +131,9 @@ public class DesktopAppFrame extends JFrame {
     private JCheckBox useTxCheck;
     private JCheckBox includeColsCheck;
     private JCheckBox trimStringsCheck;
+    private JCheckBox applyNullDefaultsCheck;
+    private JButton manageNullsBtn;
+    private JLabel nullSummaryLabel;
 
     // Acciones y progreso
     private JButton previewBtn;
@@ -173,6 +176,7 @@ public class DesktopAppFrame extends JFrame {
 
         appendLog("info", "Configuracion cargada desde: " + configSourceDesc);
         logDriverStatus();
+        logNullRulesStatus();
         appendLog("info", "Listo. Configura origen y destino, escribe tu SELECT/WITH y presiona 'Iniciar migracion'.");
 
         addWindowListener(new WindowAdapter() {
@@ -475,11 +479,13 @@ public class DesktopAppFrame extends JFrame {
         sqlScroll.setMinimumSize(new Dimension(0, 56));
         card.add(sqlScroll, BorderLayout.CENTER);
 
-        JPanel bottom = new JPanel(new GridLayout(2, 1, 0, 4));
+        JPanel bottom = new JPanel();
+        bottom.setLayout(new BoxLayout(bottom, BoxLayout.Y_AXIS));
         bottom.setBackground(UiTheme.CARD_BG);
 
         JPanel paramsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
         paramsRow.setBackground(UiTheme.CARD_BG);
+        paramsRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         paramsRow.add(new JLabel("Tabla destino (LIBRERIA.ARCHIVO):"));
         targetTableField = new JTextField(22);
         targetTableField.setFont(UiTheme.FONT_MONO);
@@ -495,8 +501,9 @@ public class DesktopAppFrame extends JFrame {
         maxRowsField = new JTextField("0", 8);
         paramsRow.add(maxRowsField);
 
-        JPanel optionsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 0));
+        JPanel optionsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 1));
         optionsRow.setBackground(UiTheme.CARD_BG);
+        optionsRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         useTxCheck = new JCheckBox("Transacciones atomicas (COMMIT / ROLLBACK)");
         useTxCheck.setBackground(UiTheme.CARD_BG);
         useTxCheck.setToolTipText("Desmarca esta casilla si el archivo destino no tiene journal (error SQL7008).");
@@ -513,8 +520,40 @@ public class DesktopAppFrame extends JFrame {
         optionsRow.add(includeColsCheck);
         optionsRow.add(trimStringsCheck);
 
+        JPanel nullRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 1));
+        nullRow.setBackground(UiTheme.CARD_BG);
+        nullRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        applyNullDefaultsCheck = new JCheckBox("Reemplazar NULL por defecto (evita SQL0407)");
+        applyNullDefaultsCheck.setBackground(UiTheme.CARD_BG);
+        applyNullDefaultsCheck.setToolTipText(
+                "Aplica las reglas migration.null.default.<COLUMNA>=<VALOR> definidas en 'Configurar reglas NULL...'."
+        );
+        applyNullDefaultsCheck.addActionListener(new ActionListener() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                updateNullRulesSummary();
+            }
+        });
+
+        manageNullsBtn = new JButton("Configurar reglas NULL...");
+        manageNullsBtn.addActionListener(new ActionListener() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                openNullDefaultsManager();
+            }
+        });
+
+        nullSummaryLabel = new JLabel("Sin reglas configuradas");
+        nullSummaryLabel.setFont(UiTheme.FONT_SMALL);
+        nullSummaryLabel.setForeground(UiTheme.MUTED_TEXT);
+
+        nullRow.add(applyNullDefaultsCheck);
+        nullRow.add(manageNullsBtn);
+        nullRow.add(nullSummaryLabel);
+
         bottom.add(paramsRow);
         bottom.add(optionsRow);
+        bottom.add(nullRow);
         card.add(bottom, BorderLayout.SOUTH);
 
         return card;
@@ -742,6 +781,54 @@ public class DesktopAppFrame extends JFrame {
         useTxCheck.setSelected(config.isUseTransactions());
         includeColsCheck.setSelected(config.isIncludeColumnNames());
         trimStringsCheck.setSelected(config.isTrimStrings());
+        applyNullDefaultsCheck.setSelected(config.isApplyNullDefaults());
+        updateNullRulesSummary();
+    }
+
+    private void updateNullRulesSummary() {
+        Map<String, String> rules = config.getNullDefaults();
+        if (rules.isEmpty()) {
+            nullSummaryLabel.setText("Sin reglas configuradas");
+            nullSummaryLabel.setForeground(UiTheme.MUTED_TEXT);
+            nullSummaryLabel.setToolTipText("Usa 'Configurar reglas NULL...' para definir valores por defecto.");
+            return;
+        }
+
+        StringBuilder fullTooltip = new StringBuilder("<html>Reglas configuradas:<br>");
+        StringBuilder shortList = new StringBuilder();
+        int idx = 0;
+        for (Map.Entry<String, String> entry : rules.entrySet()) {
+            String formatted = entry.getKey() + "=" + DataMigrator.formatValueForLog(entry.getValue());
+            fullTooltip.append(escapeHtml(formatted)).append("<br>");
+            if (idx < 3) {
+                if (idx > 0) {
+                    shortList.append(", ");
+                }
+                shortList.append(entry.getKey());
+                if (rules.size() == 1) {
+                    shortList.append('=').append(DataMigrator.formatValueForLog(entry.getValue()));
+                }
+            }
+            idx++;
+        }
+        fullTooltip.append("</html>");
+        if (rules.size() > 3) {
+            shortList.append("...");
+        }
+
+        String noun = rules.size() == 1 ? "regla" : "reglas";
+        if (applyNullDefaultsCheck.isSelected()) {
+            nullSummaryLabel.setText(rules.size() + " " + noun + " activa" + (rules.size() == 1 ? "" : "s") + ": " + shortList.toString());
+            nullSummaryLabel.setForeground(UiTheme.SUCCESS);
+        } else {
+            nullSummaryLabel.setText(rules.size() + " " + noun + " guardada" + (rules.size() == 1 ? "" : "s") + " (desactivado)");
+            nullSummaryLabel.setForeground(UiTheme.WARN);
+        }
+        nullSummaryLabel.setToolTipText(fullTooltip.toString());
+    }
+
+    private String escapeHtml(String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private void populateAliasCombos() {
@@ -802,6 +889,15 @@ public class DesktopAppFrame extends JFrame {
         appendLog(status.isAvailable() ? "info" : "warn", "Driver JT400: " + status.getDescription());
     }
 
+    private void logNullRulesStatus() {
+        Map<String, String> rules = config.getNullDefaults();
+        if (rules.isEmpty()) {
+            return;
+        }
+        String state = config.isApplyNullDefaults() ? "activas" : "desactivadas";
+        appendLog("info", "Reglas de reemplazo NULL cargadas (" + rules.size() + ", " + state + ").");
+    }
+
     private void swapServers() {
         suppressAliasEvent = true;
         try {
@@ -849,6 +945,27 @@ public class DesktopAppFrame extends JFrame {
         }
     }
 
+    private void openNullDefaultsManager() {
+        NullDefaultsDialog dialog = new NullDefaultsDialog(
+                this,
+                applyNullDefaultsCheck.isSelected(),
+                config.getNullDefaults(),
+                lastPreview
+        );
+        dialog.setVisible(true);
+        if (dialog.isConfirmed()) {
+            config.setApplyNullDefaults(dialog.isApplyEnabled());
+            config.setNullDefaults(dialog.getResultRules());
+            applyNullDefaultsCheck.setSelected(config.isApplyNullDefaults());
+            updateNullRulesSummary();
+            savePreferences(true);
+            int count = config.getNullDefaults().size();
+            String state = config.isApplyNullDefaults() ? "activas" : "desactivadas";
+            appendLog("ok", "Reglas de reemplazo NULL guardadas en " + AppConfig.DEFAULT_CONFIG_FILE
+                    + " (" + count + (count == 1 ? " regla, " : " reglas, ") + state + ").");
+        }
+    }
+
     private void savePreferences(boolean silent) {
         try {
             config.setBatchSize(SqlValidator.parseIntInRange(batchSizeField.getText(), "Lote", 1, 100000));
@@ -861,6 +978,7 @@ public class DesktopAppFrame extends JFrame {
         config.setUseTransactions(useTxCheck.isSelected());
         config.setIncludeColumnNames(includeColsCheck.isSelected());
         config.setTrimStrings(trimStringsCheck.isSelected());
+        config.setApplyNullDefaults(applyNullDefaultsCheck.isSelected());
 
         try {
             config.save(configPath);
@@ -906,6 +1024,8 @@ public class DesktopAppFrame extends JFrame {
         migrateBtn.setEnabled(!isBusy);
         srcTestBtn.setEnabled(!isBusy);
         dstTestBtn.setEnabled(!isBusy);
+        applyNullDefaultsCheck.setEnabled(!isBusy);
+        manageNullsBtn.setEnabled(!isBusy);
         exportExcelBtn.setEnabled(!isBusy && lastPreview != null && !lastPreview.getRows().isEmpty());
         cancelBtn.setEnabled(isBusy);
         statusBarLabel.setText(statusText);
@@ -1078,7 +1198,9 @@ public class DesktopAppFrame extends JFrame {
                     includeColsCheck.isSelected(),
                     trimStringsCheck.isSelected(),
                     config.getJt400Path(),
-                    config.getExtraJdbcParams()
+                    config.getExtraJdbcParams(),
+                    applyNullDefaultsCheck.isSelected(),
+                    config.getNullDefaults()
             );
         } catch (IllegalArgumentException ex) {
             JOptionPane.showMessageDialog(this, ex.getMessage(), "Validacion", JOptionPane.WARNING_MESSAGE);
@@ -1087,13 +1209,25 @@ public class DesktopAppFrame extends JFrame {
 
         String limitText = options.getMaxRows() == 0 ? "Todos" : String.format("%,d", options.getMaxRows());
         String txText = options.isUseTransactions() ? "ACTIVADAS (COMMIT / ROLLBACK)" : "DESACTIVADAS (autocommit)";
+        String nullText;
+        if (options.getNullDefaults().isEmpty()) {
+            nullText = "Sin reglas configuradas";
+        } else if (options.isApplyNullDefaults()) {
+            nullText = "ACTIVADOS (" + options.getNullDefaults().size()
+                    + (options.getNullDefaults().size() == 1 ? " regla)" : " reglas)");
+        } else {
+            nullText = "DESACTIVADOS (" + options.getNullDefaults().size()
+                    + (options.getNullDefaults().size() == 1 ? " regla guardada)" : " reglas guardadas)");
+        }
+
         String confirm = "Origen:  " + source.getDisplayName() + "\n"
                 + "Destino: " + target.getDisplayName() + "\n"
                 + "Tabla destino: " + options.getTargetTable() + "\n"
                 + "Tamano de lote: " + String.format("%,d", options.getBatchSize()) + "\n"
                 + "Limite de filas: " + limitText + "\n"
                 + "Transacciones: " + txText + "\n"
-                + "Columnas explicitas en INSERT: " + (options.isIncludeColumnNames() ? "Si" : "No") + "\n\n"
+                + "Columnas explicitas en INSERT: " + (options.isIncludeColumnNames() ? "Si" : "No") + "\n"
+                + "Reemplazos NULL: " + nullText + "\n\n"
                 + "Confirmas iniciar la transferencia?";
 
         if (JOptionPane.showConfirmDialog(this, confirm, "Confirmar migracion", JOptionPane.YES_NO_OPTION)
@@ -1168,15 +1302,19 @@ public class DesktopAppFrame extends JFrame {
                         progressBar.setMaximum(100);
                         progressBar.setValue(100);
                         progressBar.setString("100% — Completado");
+                        String summaryMsg = String.format(
+                                "Registros leidos: %,d%nRegistros insertados: %,d%nLotes ejecutados: %,d%nTiempo total: %.2f s",
+                                stats.getRowsRead(),
+                                stats.getRowsInserted(),
+                                stats.getBatchesExecuted(),
+                                stats.getElapsedMillis() / 1000.0
+                        );
+                        if (stats.getNullsReplaced() > 0L) {
+                            summaryMsg = summaryMsg + String.format("%nReemplazos NULL aplicados: %,d", stats.getNullsReplaced());
+                        }
                         JOptionPane.showMessageDialog(
                                 DesktopAppFrame.this,
-                                String.format(
-                                        "Registros leidos: %,d%nRegistros insertados: %,d%nLotes ejecutados: %,d%nTiempo total: %.2f s",
-                                        stats.getRowsRead(),
-                                        stats.getRowsInserted(),
-                                        stats.getBatchesExecuted(),
-                                        stats.getElapsedMillis() / 1000.0
-                                ),
+                                summaryMsg,
                                 "Migracion finalizada",
                                 JOptionPane.INFORMATION_MESSAGE
                         );
@@ -1219,14 +1357,18 @@ public class DesktopAppFrame extends JFrame {
     }
 
     private void updateMetrics(MigrationStats stats) {
-        metricsLabel.setText(String.format(
+        String text = String.format(
                 "Leidos: %,d  |  Insertados: %,d  |  Lotes: %,d  |  Tiempo: %.2f s  |  Velocidad: %,.1f filas/s",
                 stats.getRowsRead(),
                 stats.getRowsInserted(),
                 stats.getBatchesExecuted(),
                 stats.getElapsedMillis() / 1000.0,
                 stats.getRowsPerSecond()
-        ));
+        );
+        if (stats.getNullsReplaced() > 0L) {
+            text = text + String.format("  |  NULL->Def: %,d", stats.getNullsReplaced());
+        }
+        metricsLabel.setText(text);
     }
 
     private void renderPreview(PreviewResult result) {

@@ -40,8 +40,9 @@ java -jar AS400DataMigrator.jar
 ## Configuración de servidores (`servers.properties`)
 
 * Usa el botón **Gestionar servidores** dentro de la ventana para agregar, editar o eliminar alias de servidores IBM i.
-* Usa **Guardar preferencias** para conservar el tamaño de lote y las casillas de opciones (`COMMIT/ROLLBACK`, columnas explícitas en `INSERT`, recorte de `CHAR`).
-* Los alias y preferencias se guardan únicamente en **`servers.properties`** local (excluido por `.gitignore`).
+* Usa **Guardar preferencias** para conservar el tamaño de lote y las casillas de opciones (`COMMIT/ROLLBACK`, columnas explícitas en `INSERT`, recorte de `CHAR`, reemplazo de `NULL` por defecto).
+* Las reglas de reemplazo de valores `NULL` por columna configuradas desde el diálogo gráfico (`NullDefaultsDialog`) se guardan localmente en **`servers.properties`** con el prefijo `migration.null.default.<COLUMNA>=<VALOR>`.
+* Los alias, preferencias y reglas se guardan únicamente en **`servers.properties`** local (excluido por `.gitignore`).
 * **Nunca se guardan contraseñas en disco.**
 * `servers.properties.example` contiene IPs ficticias (`192.0.2.x`) seguras para subir a GitHub.
 
@@ -49,12 +50,13 @@ java -jar AS400DataMigrator.jar
 
 ## Funcionalidades incluidas
 
-* **Streaming real por lotes (`PreparedStatement.addBatch()` / `executeBatch()`):** sin cargar todos los registros en RAM durante la migración, con valores `NULL` reales, soporte para fechas, horas, timestamps, decimales empaquetados/zonados (`BigDecimal`) y tipos binarios (`BLOB`/`BINARY`/`VARBINARY`).
+* **Streaming real por lotes (`PreparedStatement.addBatch()` / `executeBatch()`):** sin cargar todos los registros en RAM durante la migración, con valores `NULL` reales (o valores por defecto configurados por columna), soporte para fechas, horas, timestamps, decimales empaquetados/zonados (`BigDecimal`) y tipos binarios (`BLOB`/`BINARY`/`VARBINARY`).
 * **Carga dinámica de `jt400.jar`:** detecta el driver en el *classpath*, en la ruta configurada en `servers.properties` (`jdbc.jt400.path`), en la raíz del proyecto o en `lib/jt400.jar`.
 * **Transacciones atómicas opcionales (`COMMIT` / `ROLLBACK`):** con diagnóstico específico para `SQL7008` (archivo sin *journaling*), `SQL0204` (tabla inexistente), `SQL0803` (clave duplicada) y `SQL0117` (columnas no coinciden).
 * **Opciones útiles para IBM i:**
   * Incluir nombres de columna explícitos en el `INSERT`.
   * Recortar espacios de relleno en campos `CHAR`/`NCHAR` (`rtrim`).
+  * Reemplazo parametrizable de valores `NULL` por columna para evitar errores `SQL0407`: permite activar o desactivar sustituciones, agregar, editar o eliminar reglas (`migration.null.default.<COLUMNA>=<VALOR>`) desde el diálogo `NullDefaultsDialog` y cargar nombres de columnas directamente desde la última vista previa.
   * Parámetros JDBC extra desde `servers.properties` (`jdbc.extra.params`, ej. `translate binary=true;date format=iso`).
   * Intercambio rápido entre servidor origen y destino (`⇄`).
 * **Vista previa (`F5`) y exportación nativa a Excel (`.xlsx`):**
@@ -106,6 +108,7 @@ AS400DataMigrator/
     │   └── XlsxExporter.java
     └── ui/
         ├── DesktopAppFrame.java
+        ├── NullDefaultsDialog.java
         ├── ServerManagerDialog.java
         └── UiTheme.java
 ```

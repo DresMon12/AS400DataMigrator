@@ -2,12 +2,12 @@ package config;
 
 import model.ServerAlias;
 
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
-import java.io.BufferedWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -17,13 +17,17 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 
 public class AppConfig {
     public static final String DEFAULT_CONFIG_FILE = "servers.properties";
     public static final String EXAMPLE_CONFIG_FILE = "servers.properties.example";
+    public static final String NULL_DEFAULT_PREFIX = "migration.null.default.";
 
     private String jt400Path = "jt400.jar";
     private String extraJdbcParams = "";
@@ -31,6 +35,8 @@ public class AppConfig {
     private boolean useTransactions = true;
     private boolean includeColumnNames = false;
     private boolean trimStrings = false;
+    private boolean applyNullDefaults = true;
+    private Map<String, String> nullDefaults = new LinkedHashMap<String, String>();
     private List<ServerAlias> servers = new ArrayList<ServerAlias>();
 
     public static class LoadResult {
@@ -88,6 +94,8 @@ public class AppConfig {
         cfg.setUseTransactions(parseBoolean(props.getProperty("migration.use.transactions"), true));
         cfg.setIncludeColumnNames(parseBoolean(props.getProperty("migration.include.columns"), false));
         cfg.setTrimStrings(parseBoolean(props.getProperty("migration.trim.strings"), false));
+        cfg.setApplyNullDefaults(parseBoolean(props.getProperty("migration.apply.null.defaults"), true));
+        cfg.setNullDefaults(parseNullDefaults(props));
         cfg.setServers(parseServers(props));
 
         return new LoadResult(cfg, sourceDesc);
@@ -113,6 +121,18 @@ public class AppConfig {
             writeProperty(writer, "migration.use.transactions", String.valueOf(useTransactions));
             writeProperty(writer, "migration.include.columns", String.valueOf(includeColumnNames));
             writeProperty(writer, "migration.trim.strings", String.valueOf(trimStrings));
+            writeProperty(writer, "migration.apply.null.defaults", String.valueOf(applyNullDefaults));
+            writer.newLine();
+
+            writer.write("# Reglas de reemplazo para valores NULL (evita SQL0407): " + NULL_DEFAULT_PREFIX + "<COLUMNA>=<VALOR>");
+            writer.newLine();
+            for (Map.Entry<String, String> entry : nullDefaults.entrySet()) {
+                String col = entry.getKey() == null ? "" : entry.getKey().trim().toUpperCase(Locale.ROOT);
+                if (col.isEmpty()) {
+                    continue;
+                }
+                writeProperty(writer, NULL_DEFAULT_PREFIX + col, entry.getValue() == null ? "" : entry.getValue());
+            }
             writer.newLine();
 
             int idx = 1;
@@ -137,11 +157,44 @@ public class AppConfig {
     private static void writeProperty(BufferedWriter writer, String key, String value) throws IOException {
         String safeVal = value == null ? "" : value.replace("\\", "\\\\")
                 .replace("\n", "\\n")
-                .replace("\r", "\\r");
+                .replace("\r", "\\r")
+                .replace("\t", "\\t");
+        // Evita que Properties.load() descarte espacios iniciales (ej. default " " en columnas CHAR)
+        if (!safeVal.isEmpty() && safeVal.charAt(0) == ' ') {
+            safeVal = "\\" + safeVal;
+        }
         writer.write(key);
         writer.write('=');
         writer.write(safeVal);
         writer.newLine();
+    }
+
+    private static Map<String, String> parseNullDefaults(Properties props) {
+        List<String> matchingKeys = new ArrayList<String>();
+        for (String key : props.stringPropertyNames()) {
+            if (key.startsWith(NULL_DEFAULT_PREFIX)) {
+                String col = key.substring(NULL_DEFAULT_PREFIX.length()).trim();
+                if (!col.isEmpty()) {
+                    matchingKeys.add(key);
+                }
+            }
+        }
+
+        Collections.sort(matchingKeys, new Comparator<String>() {
+            @Override
+            public int compare(String a, String b) {
+                return a.compareToIgnoreCase(b);
+            }
+        });
+
+        Map<String, String> result = new LinkedHashMap<String, String>();
+        for (String key : matchingKeys) {
+            String col = key.substring(NULL_DEFAULT_PREFIX.length()).trim().toUpperCase(Locale.ROOT);
+            if (!col.isEmpty()) {
+                result.put(col, props.getProperty(key, ""));
+            }
+        }
+        return result;
     }
 
     private static List<ServerAlias> parseServers(Properties props) {
@@ -204,7 +257,7 @@ public class AppConfig {
         if (raw == null || raw.trim().isEmpty()) {
             return fallback;
         }
-        String normalized = raw.trim().toLowerCase();
+        String normalized = raw.trim().toLowerCase(Locale.ROOT);
         if ("true".equals(normalized) || "si".equals(normalized) || "s".equals(normalized) || "1".equals(normalized)) {
             return true;
         }
@@ -260,6 +313,31 @@ public class AppConfig {
 
     public void setTrimStrings(boolean trimStrings) {
         this.trimStrings = trimStrings;
+    }
+
+    public boolean isApplyNullDefaults() {
+        return applyNullDefaults;
+    }
+
+    public void setApplyNullDefaults(boolean applyNullDefaults) {
+        this.applyNullDefaults = applyNullDefaults;
+    }
+
+    public Map<String, String> getNullDefaults() {
+        return new LinkedHashMap<String, String>(nullDefaults);
+    }
+
+    public void setNullDefaults(Map<String, String> nullDefaults) {
+        Map<String, String> normalized = new LinkedHashMap<String, String>();
+        if (nullDefaults != null) {
+            for (Map.Entry<String, String> entry : nullDefaults.entrySet()) {
+                String col = entry.getKey() == null ? "" : entry.getKey().trim().toUpperCase(Locale.ROOT);
+                if (!col.isEmpty()) {
+                    normalized.put(col, entry.getValue() == null ? "" : entry.getValue());
+                }
+            }
+        }
+        this.nullDefaults = normalized;
     }
 
     public List<ServerAlias> getServers() {

@@ -42,6 +42,7 @@ javac -encoding UTF-8 -Xlint:-options %JAVA_TARGET% -sourcepath src -d "build\cl
     src\service\UpdateChecker.java ^
     src\service\XlsxExporter.java ^
     src\ui\DesktopAppFrame.java ^
+    src\ui\NullDefaultsDialog.java ^
     src\ui\ServerManagerDialog.java ^
     src\ui\UiTheme.java
 

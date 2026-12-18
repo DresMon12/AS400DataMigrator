@@ -6,13 +6,25 @@ public class MigrationStats {
     private final long batchesExecuted;
     private final long elapsedMillis;
     private final boolean cancelled;
+    private final long nullsReplaced;
 
     public MigrationStats(long rowsRead, long rowsInserted, long batchesExecuted, long elapsedMillis, boolean cancelled) {
+        this(rowsRead, rowsInserted, batchesExecuted, elapsedMillis, cancelled, 0L);
+    }
+
+    public MigrationStats(
+            long rowsRead,
+            long rowsInserted,
+            long batchesExecuted,
+            long elapsedMillis,
+            boolean cancelled,
+            long nullsReplaced) {
         this.rowsRead = rowsRead;
         this.rowsInserted = rowsInserted;
         this.batchesExecuted = batchesExecuted;
         this.elapsedMillis = elapsedMillis;
         this.cancelled = cancelled;
+        this.nullsReplaced = nullsReplaced;
     }
 
     public long getRowsRead() {
@@ -33,6 +45,10 @@ public class MigrationStats {
 
     public boolean isCancelled() {
         return cancelled;
+    }
+
+    public long getNullsReplaced() {
+        return nullsReplaced;
     }
 
     public double getRowsPerSecond() {
