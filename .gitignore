@@ -1,0 +1,19 @@
+# Configuracion local con IPs reales (no subir a repositorios publicos)
+servers.properties
+
+# Ignorar JARs compilados, pero permitir jt400.jar dentro del proyecto
+*.jar
+!jt400.jar
+!lib/jt400.jar
+
+# Compilacion y temporales
+build/
+out/
+bin/
+target/
+*.class
+*.log
+
+# IntelliJ IDEA
+.idea/
+*.iml
