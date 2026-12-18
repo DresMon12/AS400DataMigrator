@@ -9,6 +9,7 @@ import model.ServerAlias;
 import model.ServerCredentials;
 import service.DataMigrator;
 import service.SqlValidator;
+import service.UpdateChecker;
 import service.XlsxExporter;
 
 import javax.swing.AbstractAction;
@@ -51,6 +52,7 @@ import javax.swing.undo.UndoManager;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
@@ -75,6 +77,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
+import java.net.URI;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -93,6 +96,7 @@ public class DesktopAppFrame extends JFrame {
     private final Path baseDir;
     private final Path configPath;
     private final AppConfig config;
+    private final String currentVersion;
     private final DataMigrator migrator = new DataMigrator();
     private final AtomicBoolean cancelFlag = new AtomicBoolean(false);
     private final SimpleDateFormat timeFormat = new SimpleDateFormat("HH:mm:ss");
@@ -153,6 +157,8 @@ public class DesktopAppFrame extends JFrame {
         this.baseDir = baseDir;
         this.configPath = baseDir.resolve(AppConfig.DEFAULT_CONFIG_FILE);
         this.config = config;
+        this.currentVersion = UpdateChecker.getCurrentVersion(baseDir);
+        setTitle("AS400 Data Migrator v" + currentVersion + " — Escritorio (Java 8 + JT400)");
 
         setIconImages(UiTheme.createAppIcons());
         setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
@@ -178,6 +184,7 @@ public class DesktopAppFrame extends JFrame {
                         adjustInitialDivider();
                     }
                 });
+                checkForUpdatesInBackground();
             }
 
             @Override
@@ -245,7 +252,7 @@ public class DesktopAppFrame extends JFrame {
         titles.setLayout(new BoxLayout(titles, BoxLayout.Y_AXIS));
         titles.setOpaque(false);
 
-        JLabel title = new JLabel("AS400 Data Migrator");
+        JLabel title = new JLabel("AS400 Data Migrator  v" + currentVersion);
         title.setFont(UiTheme.FONT_HEADER);
         title.setForeground(Color.WHITE);
 
@@ -1459,6 +1466,77 @@ public class DesktopAppFrame extends JFrame {
         if (mainSplit.getDividerLocation() > maxTop) {
             mainSplit.setDividerLocation(maxTop);
         }
+    }
+
+    private void checkForUpdatesInBackground() {
+        new SwingWorker<UpdateChecker.UpdateInfo, Void>() {
+            @Override
+            protected UpdateChecker.UpdateInfo doInBackground() throws Exception {
+                return UpdateChecker.checkForUpdates(currentVersion);
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    UpdateChecker.UpdateInfo info = get();
+                    if (info.isUpdateAvailable()) {
+                        appendLog("warn", "Nueva version disponible: v" + info.getLatestVersion()
+                                + " (actual: v" + info.getCurrentVersion() + ").");
+                        showUpdateDialog(info);
+                    } else {
+                        appendLog("info", "Version verificada: v" + info.getCurrentVersion() + " (al dia).");
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    appendLog("info", "No se pudo verificar actualizaciones en GitHub: " + cause.getMessage());
+                }
+            }
+        }.execute();
+    }
+
+    private void showUpdateDialog(UpdateChecker.UpdateInfo info) {
+        String message = "Hay una nueva version disponible de AS400 Data Migrator.\n\n"
+                + "Version actual:  v" + info.getCurrentVersion() + "\n"
+                + "Nueva version:   v" + info.getLatestVersion() + "\n\n"
+                + "Deseas abrir el repositorio en GitHub para obtener la actualizacion?";
+
+        Object[] options = { "Ir al repositorio", "Mas tarde" };
+        int choice = JOptionPane.showOptionDialog(
+                this,
+                message,
+                "Actualizacion disponible",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.INFORMATION_MESSAGE,
+                null,
+                options,
+                options[0]
+        );
+
+        if (choice == 0) {
+            openUrlInBrowser(info.getRepoUrl());
+        }
+    }
+
+    private void openUrlInBrowser(String url) {
+        try {
+            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+                Desktop.getDesktop().browse(new URI(url));
+                return;
+            }
+        } catch (Exception ex) {
+            appendLog("warn", "No se pudo abrir el navegador automaticamente: " + ex.getMessage());
+        }
+
+        // Respaldo si el entorno no permite abrir el navegador (ej. algunas sesiones Linux)
+        Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(url), null);
+        JOptionPane.showMessageDialog(
+                this,
+                "No se pudo abrir el navegador automaticamente.\nSe copio la direccion al portapapeles:\n" + url,
+                "Abrir repositorio",
+                JOptionPane.INFORMATION_MESSAGE
+        );
     }
 
     private static class ScrollablePanel extends JPanel implements Scrollable {

@@ -1,10 +1,11 @@
 # Configuracion local con IPs reales (no subir a repositorios publicos)
 servers.properties
 
-# Ignorar JARs compilados, pero permitir jt400.jar dentro del proyecto
+# Ignorar JARs compilados, pero permitir jt400.jar y AS400DataMigrator.jar
 *.jar
 !jt400.jar
 !lib/jt400.jar
+!AS400DataMigrator.jar
 
 # Compilacion y temporales
 build/

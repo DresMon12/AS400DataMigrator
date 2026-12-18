@@ -39,6 +39,7 @@ javac -encoding UTF-8 -Xlint:-options %JAVA_TARGET% -sourcepath src -d "build\cl
     src\model\ServerCredentials.java ^
     src\service\DataMigrator.java ^
     src\service\SqlValidator.java ^
+    src\service\UpdateChecker.java ^
     src\service\XlsxExporter.java ^
     src\ui\DesktopAppFrame.java ^
     src\ui\ServerManagerDialog.java ^
@@ -48,6 +49,15 @@ if errorlevel 1 (
     echo [ERROR] Fallo la compilacion. Revisa los mensajes anteriores.
     pause
     exit /b 1
+)
+
+if exist "version.txt" (
+    copy /Y "version.txt" "build\classes\version.txt" >nul
+    if errorlevel 1 (
+        echo [WARN] No se pudo copiar 'version.txt' a build\classes; se usara la version por defecto.
+    )
+) else (
+    echo [WARN] No se encontro 'version.txt' en la raiz; se usara la version por defecto.
 )
 
 echo [2/2] Empaquetando AS400DataMigrator.jar...
